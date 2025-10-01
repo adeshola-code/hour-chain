@@ -217,3 +217,104 @@
         (ok true)
     )
 )
+
+;; Submit rating and feedback for completed service
+;; @param service-id - Unique identifier of the service
+;; @param rating - Quality score from 1-5
+;; @param feedback - Written review (max 200 chars)
+;; @returns (response bool uint) - Success confirmation or error code
+(define-public (rate-service 
+    (service-id uint) 
+    (rating uint) 
+    (feedback (string-ascii 200))
+)
+    (let (
+        (service-data (unwrap! (map-get? services service-id) ERR-SERVICE-NOT-FOUND))
+        (existing-rating (default-to {
+            provider-rating: none,
+            requester-rating: none,
+            provider-feedback: none,
+            requester-feedback: none
+        } (map-get? service-ratings service-id)))
+        (is-provider (is-eq tx-sender (get provider service-data)))
+        (is-requester (is-eq tx-sender (unwrap! (get requester service-data) ERR-NOT-AUTHORIZED)))
+    )
+        (asserts! (get is-completed service-data) ERR-SERVICE-NOT-COMPLETED)
+        (asserts! (and (<= rating u5) (>= rating u1)) ERR-INVALID-RATING)
+        (asserts! (or is-provider is-requester) ERR-NOT-AUTHORIZED)
+        
+        (if is-provider
+            (begin
+                (asserts! (is-none (get provider-rating existing-rating)) ERR-ALREADY-RATED)
+                (map-set service-ratings service-id (merge existing-rating {
+                    provider-rating: (some rating),
+                    provider-feedback: (some feedback)
+                }))
+                (try! (update-reputation (unwrap! (get requester service-data) ERR-NOT-AUTHORIZED) rating))
+            )
+            (begin
+                (asserts! (is-none (get requester-rating existing-rating)) ERR-ALREADY-RATED)
+                (map-set service-ratings service-id (merge existing-rating {
+                    requester-rating: (some rating),
+                    requester-feedback: (some feedback)
+                }))
+                (try! (update-reputation (get provider service-data) rating))
+            )
+        )
+        
+        (ok true)
+    )
+)
+
+;; Grant time credits to user account (admin only)
+;; @param amount - Number of time credits to add
+;; @returns (response bool uint) - Success confirmation or error code
+(define-public (add-time-credits (amount uint))
+    (let (
+        (user-data (unwrap! (map-get? users tx-sender) ERR-USER-NOT-FOUND))
+        (transaction-id (var-get next-transaction-id))
+    )
+        (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+        (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+        
+        (map-set users tx-sender (merge user-data {
+            time-balance: (+ (get time-balance user-data) amount)
+        }))
+        
+        (map-set transactions transaction-id {
+            from: tx-sender,
+            to: tx-sender,
+            amount: amount,
+            service-id: none,
+            transaction-type: "credit-addition",
+            timestamp: stacks-block-height
+        })
+        
+        (var-set next-transaction-id (+ transaction-id u1))
+        (ok true)
+    )
+)
+
+;; Private Functions
+
+;; Calculate and update user reputation based on new rating
+;; @param user - Principal address of user being rated
+;; @param new-rating - Most recent rating received (1-5)
+;; @returns (response bool uint) - Success confirmation or error code
+(define-private (update-reputation (user principal) (new-rating uint))
+    (let (
+        (user-data (unwrap! (map-get? users user) ERR-USER-NOT-FOUND))
+        (current-reputation (get reputation-score user-data))
+        (total-services (+ (get total-services-completed user-data) (get total-services-requested user-data)))
+    )
+        (if (> total-services u0)
+            (let ((weighted-reputation (/ (+ (* current-reputation total-services) (* new-rating u20)) (+ total-services u1))))
+                (map-set users user (merge user-data {
+                    reputation-score: weighted-reputation
+                }))
+                (ok true)
+            )
+            (ok true)
+        )
+    )
+)
