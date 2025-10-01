@@ -106,3 +106,114 @@
         (ok true)
     )
 )
+
+;; Create a new service offering on the marketplace
+;; @param title - Service name (max 100 chars)
+;; @param description - Detailed service description (max 500 chars)
+;; @param time-required - Hours needed to complete service
+;; @param category - Service classification for discovery
+;; @returns (response uint uint) - Service ID or error code
+(define-public (create-service 
+    (title (string-ascii 100)) 
+    (description (string-ascii 500)) 
+    (time-required uint) 
+    (category (string-ascii 50))
+)
+    (let (
+        (service-id (var-get next-service-id))
+        (user-data (unwrap! (map-get? users tx-sender) ERR-USER-NOT-FOUND))
+    )
+        (asserts! (> time-required u0) ERR-INVALID-AMOUNT)
+        (asserts! (> (len title) u0) ERR-INVALID-AMOUNT)
+        (asserts! (> (len description) u0) ERR-INVALID-AMOUNT)
+        (asserts! (> (len category) u0) ERR-INVALID-AMOUNT)
+        (asserts! (get is-active user-data) ERR-NOT-AUTHORIZED)
+        
+        (map-set services service-id {
+            provider: tx-sender,
+            requester: none,
+            title: title,
+            description: description,
+            time-required: time-required,
+            category: category,
+            is-completed: false,
+            is-active: true,
+            created-at: stacks-block-height,
+            completed-at: none
+        })
+        
+        (var-set next-service-id (+ service-id u1))
+        (ok service-id)
+    )
+)
+
+;; Request an available service from the marketplace
+;; @param service-id - Unique identifier of the service
+;; @returns (response bool uint) - Success confirmation or error code
+(define-public (request-service (service-id uint))
+    (let (
+        (service-data (unwrap! (map-get? services service-id) ERR-SERVICE-NOT-FOUND))
+        (requester-data (unwrap! (map-get? users tx-sender) ERR-USER-NOT-FOUND))
+    )
+        (asserts! (get is-active service-data) ERR-SERVICE-NOT-FOUND)
+        (asserts! (is-none (get requester service-data)) ERR-NOT-AUTHORIZED)
+        (asserts! (not (is-eq tx-sender (get provider service-data))) ERR-CANNOT-COMPLETE-OWN-SERVICE)
+        (asserts! (>= (get time-balance requester-data) (get time-required service-data)) ERR-INSUFFICIENT-BALANCE)
+        (asserts! (get is-active requester-data) ERR-NOT-AUTHORIZED)
+        
+        (map-set services service-id (merge service-data {
+            requester: (some tx-sender)
+        }))
+        
+        (map-set users tx-sender (merge requester-data {
+            total-services-requested: (+ (get total-services-requested requester-data) u1)
+        }))
+        
+        (ok true)
+    )
+)
+
+;; Mark service as completed and transfer time credits
+;; @param service-id - Unique identifier of the service
+;; @returns (response bool uint) - Success confirmation or error code
+(define-public (complete-service (service-id uint))
+    (let (
+        (service-data (unwrap! (map-get? services service-id) ERR-SERVICE-NOT-FOUND))
+        (provider-data (unwrap! (map-get? users (get provider service-data)) ERR-USER-NOT-FOUND))
+        (requester-principal (unwrap! (get requester service-data) ERR-NOT-AUTHORIZED))
+        (requester-data (unwrap! (map-get? users requester-principal) ERR-USER-NOT-FOUND))
+        (time-amount (get time-required service-data))
+        (transaction-id (var-get next-transaction-id))
+    )
+        (asserts! (is-eq tx-sender (get provider service-data)) ERR-NOT-AUTHORIZED)
+        (asserts! (not (get is-completed service-data)) ERR-NOT-AUTHORIZED)
+        (asserts! (>= (get time-balance requester-data) time-amount) ERR-INSUFFICIENT-BALANCE)
+        
+        (map-set users requester-principal (merge requester-data {
+            time-balance: (- (get time-balance requester-data) time-amount)
+        }))
+        
+        (map-set users (get provider service-data) (merge provider-data {
+            time-balance: (+ (get time-balance provider-data) time-amount),
+            total-services-completed: (+ (get total-services-completed provider-data) u1)
+        }))
+        
+        (map-set services service-id (merge service-data {
+            is-completed: true,
+            is-active: false,
+            completed-at: (some stacks-block-height)
+        }))
+        
+        (map-set transactions transaction-id {
+            from: requester-principal,
+            to: (get provider service-data),
+            amount: time-amount,
+            service-id: (some service-id),
+            transaction-type: "service-payment",
+            timestamp: stacks-block-height
+        })
+        
+        (var-set next-transaction-id (+ transaction-id u1))
+        (ok true)
+    )
+)
