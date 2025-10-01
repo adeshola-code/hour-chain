@@ -318,3 +318,72 @@
         )
     )
 )
+
+;; Read-Only Functions
+
+;; Retrieve complete user profile information
+;; @param user - Principal address of user
+;; @returns (optional user-data) - User profile or none
+(define-read-only (get-user (user principal))
+    (map-get? users user)
+)
+
+;; Retrieve complete service listing details
+;; @param service-id - Unique identifier of service
+;; @returns (optional service-data) - Service details or none
+(define-read-only (get-service (service-id uint))
+    (map-get? services service-id)
+)
+
+;; Retrieve rating and feedback for service
+;; @param service-id - Unique identifier of service
+;; @returns (optional rating-data) - Rating details or none
+(define-read-only (get-service-rating (service-id uint))
+    (map-get? service-ratings service-id)
+)
+
+;; Get user's current time credit balance
+;; @param user - Principal address of user
+;; @returns (response uint uint) - Balance or error code
+(define-read-only (get-time-balance (user principal))
+    (match (map-get? users user)
+        user-data (ok (get time-balance user-data))
+        ERR-USER-NOT-FOUND
+    )
+)
+
+;; Get user's reputation score (1-100)
+;; @param user - Principal address of user
+;; @returns (response uint uint) - Reputation score or error code
+(define-read-only (get-reputation (user principal))
+    (match (map-get? users user)
+        user-data (ok (get reputation-score user-data))
+        ERR-USER-NOT-FOUND
+    )
+)
+
+;; Check if user is registered in the system
+;; @param user - Principal address of user
+;; @returns bool - True if user exists
+(define-read-only (user-exists (user principal))
+    (is-some (map-get? users user))
+)
+
+;; Get contract owner's principal address
+;; @returns principal - Owner address
+(define-read-only (get-contract-owner)
+    (var-get contract-owner)
+)
+
+;; Get next available service ID
+;; @returns uint - Next service ID
+(define-read-only (get-next-service-id)
+    (var-get next-service-id)
+)
+
+;; Retrieve transaction details by ID
+;; @param transaction-id - Unique identifier of transaction
+;; @returns (optional transaction-data) - Transaction details or none
+(define-read-only (get-transaction (transaction-id uint))
+    (map-get? transactions transaction-id)
+)
